@@ -20,6 +20,44 @@ public class ProtectionPromptConfigTest {
     }
 
     @Test
+    public void requestWithoutProtectedMarkersExplicitlyForbidsGeneratingAny() throws Exception {
+        for (String protocol : new String[]{Config.PROTOCOL_OPENAI_COMPATIBLE,
+                Config.PROTOCOL_OPENAI_RESPONSES, Config.PROTOCOL_ANTHROPIC_MESSAGES}) {
+            String body = Protocols.requestBody(protocol, "Stock lighthouse drivers don't know what Doorman is",
+                    "translate", "model", false, true, "简体中文");
+            String prompt = systemPrompt(protocol, body);
+            assertTrue(prompt.contains("exact source-marker inventory is: NONE"));
+            assertTrue(prompt.contains("do not output any keep marker"));
+            assertFalse(prompt.contains("<keep1/>"));
+        }
+    }
+
+    @Test
+    public void requestWithOneProtectedMarkerListsOnlyThatExactMarker() throws Exception {
+        for (String protocol : new String[]{Config.PROTOCOL_OPENAI_COMPATIBLE,
+                Config.PROTOCOL_OPENAI_RESPONSES, Config.PROTOCOL_ANTHROPIC_MESSAGES}) {
+            String body = Protocols.requestBody(protocol, "hello <keep1/> world",
+                    "translate", "model", false, true, "简体中文");
+            String prompt = systemPrompt(protocol, body);
+            assertTrue(prompt.contains("exact source-marker inventory is: <keep1/>"));
+            assertTrue(prompt.contains("Output every listed marker exactly once"));
+            assertFalse(prompt.contains("<keep2/>"));
+        }
+    }
+
+    @Test
+    public void requestWithMultipleProtectedMarkersListsEachExactMarkerOnce() throws Exception {
+        for (String protocol : new String[]{Config.PROTOCOL_OPENAI_COMPATIBLE,
+                Config.PROTOCOL_OPENAI_RESPONSES, Config.PROTOCOL_ANTHROPIC_MESSAGES}) {
+            String body = Protocols.requestBody(protocol, "first <keep1/> middle <keep2/> last",
+                    "translate", "model", false, true, "简体中文");
+            String prompt = systemPrompt(protocol, body);
+            assertTrue(prompt.contains("exact source-marker inventory is: <keep1/>, <keep2/>"));
+            assertTrue(prompt.contains("do not output any marker outside this inventory"));
+        }
+    }
+
+    @Test
     public void protectionPromptCanBeDisabledForEveryProtocolWithoutRemovingBoundaryRule()
             throws Exception {
         for (String protocol : new String[]{Config.PROTOCOL_OPENAI_COMPATIBLE,

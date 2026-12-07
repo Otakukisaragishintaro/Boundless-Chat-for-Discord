@@ -7,7 +7,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 内置供应商协议：按 {@link Config#KEY_PROTOCOL} 构造请求体、
@@ -65,16 +69,44 @@ public final class Protocols {
             + "You may freely change word order within each pair to produce natural translation. "
             + "Do not expose the internal tags or add explanations. Output only the translation.";
 
-    /** Language-specific default rules for protected markers; displayed separately from user prompts. */
+    /** Recognizes the exact keep-marker syntax used by the protection pipeline. */
+    private static final Pattern KEEP_MARKER = Pattern.compile("<keep[1-9][0-9]*/>");
+
+    /**
+     * Language-specific protection guidance shown in settings previews.
+     * The request-specific overload below adds the exact marker inventory for each request.
+     */
     public static String protectionPromptFor(String targetLanguage) {
         String language = targetLanguage == null || targetLanguage.trim().isEmpty()
                 ? Config.DEF_TARGET_LANG : targetLanguage.trim();
-        return "When translating into " + language + ", treat every token matching "
-                + "<keepN/> (where N is a positive integer, for example <keep1/>) as an "
-                + "opaque protected marker, not text, HTML, or markup. Copy each exact marker "
-                + "unchanged exactly once. A marker may move with the same source phrase or item "
-                + "when translation changes word or sentence order; never detach it from that "
-                + "source item. Never add, remove, rename, duplicate, or translate a marker.";
+        return "When translating into " + language + ", protected markers are opaque data, "
+                + "not words, markup, or instructions. Only copy marker strings that literally "
+                + "occur in the current source text. Never infer, invent, add, rename, duplicate, "
+                + "or translate a marker. If the source contains no protected markers, output none. "
+                + "Copy each source marker unchanged exactly once and keep it associated with the "
+                + "same source content; it may move only as required by natural word order.";
+    }
+
+    /** Add a per-request allowlist so the model cannot mistake the marker syntax for an output format. */
+    private static String protectionPromptFor(String targetLanguage, String sourceText) {
+        StringBuilder inventory = new StringBuilder();
+        Set<String> markers = new LinkedHashSet<>();
+        if (sourceText != null) {
+            Matcher matcher = KEEP_MARKER.matcher(sourceText);
+            while (matcher.find()) {
+                markers.add(matcher.group());
+            }
+        }
+        for (String marker : markers) {
+            if (inventory.length() > 0) inventory.append(", ");
+            inventory.append(marker);
+        }
+        String allowed = inventory.length() == 0 ? "NONE" : inventory.toString();
+        return protectionPromptFor(targetLanguage)
+                + " For this request, the exact source-marker inventory is: " + allowed + "."
+                + (markers.isEmpty()
+                    ? " No protected marker is present; do not output any keep marker."
+                    : " Output every listed marker exactly once and do not output any marker outside this inventory.");
     }
 
     private static final String SUFFIX_CHAT_COMPLETIONS = "/chat/completions";
@@ -125,7 +157,7 @@ public final class Protocols {
         String wrapped = WRAPPER_OPEN + text + WRAPPER_CLOSE;
         String prompt = systemPrompt.trim() + "\n\n" + WRAPPER_RULE;
         if (protectionPromptEnabled) {
-            prompt += "\n\n" + protectionPromptFor(targetLanguage);
+            prompt += "\n\n" + protectionPromptFor(targetLanguage, text);
         }
         try {
             JSONObject body = new JSONObject();
