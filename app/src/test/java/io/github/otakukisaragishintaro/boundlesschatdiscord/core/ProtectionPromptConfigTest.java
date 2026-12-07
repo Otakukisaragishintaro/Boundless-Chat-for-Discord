@@ -15,7 +15,7 @@ public class ProtectionPromptConfigTest {
             assertTrue(prompt.contains(language));
             assertTrue(prompt.contains("<keepN/>"));
             assertTrue(prompt.contains("exactly once"));
-            assertTrue(prompt.contains("may move with the same source phrase"));
+            assertTrue(prompt.contains("same source content"));
         }
     }
 
