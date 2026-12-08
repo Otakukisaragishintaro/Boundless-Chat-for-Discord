@@ -13,7 +13,7 @@ public class ProtectionPromptConfigTest {
         for (String language : LanguagePromptConfig.LANGUAGES) {
             String prompt = Protocols.protectionPromptFor(language);
             assertTrue(prompt.contains(language));
-            assertTrue(prompt.contains("<keepN/>"));
+            assertFalse(prompt.contains("<keep"));
             assertTrue(prompt.contains("exactly once"));
             assertTrue(prompt.contains("same source content"));
         }
@@ -69,7 +69,8 @@ public class ProtectionPromptConfigTest {
             String enabledSystem = systemPrompt(protocol, enabled);
             String disabledSystem = systemPrompt(protocol, disabled);
             assertTrue(enabledSystem.contains("protected marker"));
-            assertTrue(enabledSystem.contains("<keepN/>"));
+            assertTrue(enabledSystem.contains("literally occur in the current source text"));
+            assertFalse(enabledSystem.contains("<keep"));
             assertTrue(enabledSystem.contains("structural boundary tags"));
             assertTrue(enabledSystem.contains("never merge text across pairs"));
             assertFalse(disabledSystem.contains("protected marker"));
