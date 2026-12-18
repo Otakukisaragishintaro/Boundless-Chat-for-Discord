@@ -18,7 +18,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 /**
- * UID-checked IPC endpoint for cache-count publication and diagnostic log ingestion.
+ * UID-checked IPC endpoint for cache count/statistics publication and diagnostic log ingestion.
  *
  * <p>LibXposed remote preferences are read-only in hooked apps. Discord therefore publishes
  * the non-sensitive cache count and bounded diagnostic events through call(). Only the
