@@ -13,6 +13,23 @@ public class TranslationCacheTest {
     }
 
     @Test
+    public void cacheStatisticsCalculateHitRateAndApiSavings() {
+        TranslationCache.CacheStatistics statistics =
+                new TranslationCache.CacheStatistics(3L, 1L, 1234L);
+        assertEquals(75.0d, statistics.getHitRatePercent(), 0.001d);
+        assertEquals(3L, statistics.getApiRequestsSaved());
+        assertEquals(1234L, statistics.lastHitAt);
+    }
+
+    @Test
+    public void emptyCacheStatisticsHaveZeroHitRate() {
+        TranslationCache.CacheStatistics statistics =
+                new TranslationCache.CacheStatistics(0L, 0L, 0L);
+        assertEquals(0.0d, statistics.getHitRatePercent(), 0.001d);
+        assertEquals(0L, statistics.getApiRequestsSaved());
+    }
+
+    @Test
     public void rejectsEmptyKeysAndTranslations() {
         TranslationCache cache = new TranslationCache(4);
         cache.put(null, "译文");
