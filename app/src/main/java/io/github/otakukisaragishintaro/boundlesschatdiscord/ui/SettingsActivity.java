@@ -24,6 +24,7 @@ import android.widget.Button;
 import android.widget.Switch;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -42,6 +43,9 @@ import io.github.otakukisaragishintaro.boundlesschatdiscord.core.OutboundButtonC
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.TranslationScope;
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.ConfigurationSync;
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.Protocols;
+import io.github.otakukisaragishintaro.boundlesschatdiscord.core.Http;
+import io.github.otakukisaragishintaro.boundlesschatdiscord.core.ModelCatalog;
+import io.github.otakukisaragishintaro.boundlesschatdiscord.core.TranslationException;
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.MemoryPrefs;
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.PreferenceCommit;
 import io.github.otakukisaragishintaro.boundlesschatdiscord.core.ProjectLog;
@@ -85,6 +89,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService testExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService modelExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
     private final SettingsPersistence persistence =
             new SettingsPersistence(saveExecutor, action -> mainHandler.post(action));
@@ -107,6 +112,9 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
     private Future<?> testFuture;
     @Nullable
     private ApiTester.Call testCall;
+    @Nullable private Future<?> modelFuture;
+    @Nullable private Http.Request modelRequest;
+    private long modelGeneration;
 
     private long testGeneration;
     private volatile long serviceGeneration;
@@ -177,6 +185,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
     private Button experimentalChunkThresholdApplyButton;
     private Button cacheApplyButton;
     private Button apiApplyButton;
+    private Button fetchModelsButton;
     private LinearLayout cacheBacking;
     private LinearLayout apiBacking;
     private LinearLayout experimentalBacking;
@@ -288,6 +297,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         }
         XposedServiceConnectionHolder.unbind(this);
         cancelPendingTest();
+        cancelPendingModelFetch();
         updateSaveButtonState();
         super.onStop();
     }
@@ -298,7 +308,9 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         persistence.destroy();
         mainHandler.removeCallbacksAndMessages(null);
         cancelPendingTest();
+        cancelPendingModelFetch();
         testExecutor.shutdownNow();
+        modelExecutor.shutdownNow();
         saveExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -693,7 +705,19 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         addFieldApplyButton(apiBacking, keyInput);
         modelInput = addField(apiBacking, getString(R.string.label_model), Config.DEF_MODEL,
                 InputType.TYPE_CLASS_TEXT);
-        addFieldApplyButton(apiBacking, modelInput);
+        LinearLayout modelActions = new LinearLayout(this);
+        modelActions.setOrientation(LinearLayout.HORIZONTAL);
+        Button modelApplyButton = new Button(this);
+        modelApplyButton.setText(R.string.button_apply_field);
+        modelApplyButton.setOnClickListener(v -> saveSingleField(modelInput));
+        modelActions.addView(modelApplyButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fetchModelsButton = new Button(this);
+        fetchModelsButton.setText(R.string.button_fetch_models);
+        fetchModelsButton.setOnClickListener(v -> fetchModels());
+        modelActions.addView(fetchModelsButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        apiBacking.addView(modelActions, matchWrap());
         TextView targetLanguageLabel = new TextView(this);
         targetLanguageLabel.setText(R.string.label_target_language);
         targetLanguageLabel.setPadding(0, dp(8), 0, 0);
@@ -2270,6 +2294,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         cacheLimitInput.setEnabled(formAvailable);
         if (cacheApplyButton != null) cacheApplyButton.setEnabled(formAvailable && available);
         if (apiApplyButton != null) apiApplyButton.setEnabled(formAvailable && available);
+        if (fetchModelsButton != null) fetchModelsButton.setEnabled(formAvailable && started && !destroyed && modelFuture == null);
         if (cacheSettingsButton != null) cacheSettingsButton.setEnabled(formAvailable);
         if (apiSettingsButton != null) apiSettingsButton.setEnabled(formAvailable);
         clearCacheButton.setEnabled(formAvailable && remotePrefs != null);
@@ -2304,6 +2329,130 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         }
         updateStreamingAvailability();
         setTestButtonsEnabled(testFuture == null);
+    }
+
+    private void fetchModels() {
+        if (!started || destroyed || !configurationLoaded || persistedConfigInvalid
+                || persistence.isLoading() || saveInProgress || syncInProgress
+                || modelFuture != null) return;
+        Config.Snapshot snapshot = snapshotFromUi();
+        if (snapshot.configError != null) {
+            toast(getString(R.string.status_invalid_config));
+            return;
+        }
+        final long generation = ++modelGeneration;
+        final Http.Request request = new Http.Request();
+        modelRequest = request;
+        fetchModelsButton.setEnabled(false);
+        fetchModelsButton.setText(R.string.status_fetching_models);
+        FutureTask<List<String>> task = new FutureTask<List<String>>(
+                () -> ModelCatalog.fetch(snapshot.apiUrl, snapshot.apiKey, snapshot.protocol,
+                        snapshot.extraHeaders, snapshot.timeoutMs, request)) {
+            @Override protected void done() {
+                List<String> models = null;
+                Throwable failure = null;
+                try {
+                    models = get();
+                } catch (CancellationException cancelled) {
+                    return;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    failure = interrupted;
+                } catch (ExecutionException execution) {
+                    failure = execution.getCause() == null ? execution : execution.getCause();
+                }
+                final List<String> result = models;
+                final Throwable error = failure;
+                mainHandler.post(() -> finishModelFetch(generation, this, result, error));
+            }
+        };
+        modelFuture = task;
+        updateSaveButtonState();
+        try {
+            modelExecutor.execute(task);
+        } catch (RuntimeException rejected) {
+            modelFuture = null;
+            modelRequest = null;
+            fetchModelsButton.setText(R.string.button_fetch_models);
+            updateSaveButtonState();
+            toast(getString(R.string.status_test_not_started, rejected.getClass().getSimpleName()));
+        }
+    }
+
+    private void finishModelFetch(long generation, Future<?> task,
+                                  @Nullable List<String> models, @Nullable Throwable failure) {
+        if (!started || destroyed || generation != modelGeneration || modelFuture != task) return;
+        modelFuture = null;
+        modelRequest = null;
+        fetchModelsButton.setText(R.string.button_fetch_models);
+        updateSaveButtonState();
+        if (failure != null) {
+            String message = failure instanceof TranslationException
+                    ? failure.getMessage() : failure.getClass().getSimpleName();
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.button_fetch_models)
+                    .setMessage(getString(R.string.error_fetch_models, message))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+        if (models == null || models.isEmpty()) {
+            toast(getString(R.string.error_fetch_models_empty));
+            return;
+        }
+        showModelPicker(models);
+    }
+
+    private void showModelPicker(List<String> models) {
+        ArrayList<String> filtered = new ArrayList<>(models);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, filtered);
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint(R.string.hint_search_models);
+        ListView list = new ListView(this);
+        list.setAdapter(adapter);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(12);
+        content.setPadding(padding, padding, padding, padding);
+        content.addView(search, matchWrap());
+        content.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.title_select_model)
+                .setView(content)
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                adapter.getFilter().filter(s);
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            String selected = adapter.getItem(position);
+            if (selected == null) return;
+            modelInput.setText(selected);
+            modelInput.setSelection(modelInput.length());
+            dialog.dismiss();
+        });
+        dialog.show();
+    }
+
+    private void cancelPendingModelFetch() {
+        modelGeneration++;
+        Http.Request request = modelRequest;
+        Future<?> future = modelFuture;
+        modelRequest = null;
+        modelFuture = null;
+        try {
+            if (request != null) request.cancel();
+        } finally {
+            if (future != null) future.cancel(true);
+        }
+        if (fetchModelsButton != null) fetchModelsButton.setText(R.string.button_fetch_models);
     }
 
     private static Object parseIntInput(EditText editText, int defaultValue) {
