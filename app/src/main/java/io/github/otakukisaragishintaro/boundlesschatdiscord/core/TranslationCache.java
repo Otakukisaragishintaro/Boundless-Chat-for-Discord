@@ -10,6 +10,8 @@ import androidx.annotation.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -161,6 +163,7 @@ public final class TranslationCache {
             sInstance = null;
             if (old != null) {
                 old.flushStatistics();
+                old.closeStatisticsScheduler();
                 old.closeDatabase();
                 old.closeCountPublisher();
             }
@@ -169,6 +172,7 @@ public final class TranslationCache {
 
     private final int maxMemoryEntries;
     private final ThreadPoolExecutor countPublisher;
+    private final ScheduledExecutorService statisticsScheduler;
     private volatile int maxDiskEntries = DEFAULT_DISK_ENTRIES;
     private int writesSincePrune;
     /** -1 means not loaded yet; after initialization this tracks SQLite rows incrementally. */
@@ -185,6 +189,11 @@ public final class TranslationCache {
 
     TranslationCache(int maxEntries) {
         maxMemoryEntries = Math.max(1, maxEntries);
+        statisticsScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "BoundlessChat-CacheStats");
+            thread.setDaemon(true);
+            return thread;
+        });
         countPublisher = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new LinkedBlockingDeque<>(DIAGNOSTIC_QUEUE_CAPACITY), runnable -> {
                     Thread thread = new Thread(runnable, "BoundlessChat-CacheCount");
@@ -280,7 +289,7 @@ public final class TranslationCache {
         if (statisticsFlushScheduled) return;
         statisticsFlushScheduled = true;
         try {
-            countPublisher.execute(this::flushStatistics);
+            statisticsScheduler.schedule(this::flushStatistics, 200L, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException rejected) {
             statisticsFlushScheduled = false;
             ProjectLog.warnOnce("cache.stats.flush.schedule_failed",
@@ -436,8 +445,8 @@ public final class TranslationCache {
         }
 
         public double getHitRatePercent() {
-            long total = hits + misses;
-            return total == 0L ? 0.0d : (hits * 100.0d) / total;
+            double total = (double) hits + (double) misses;
+            return total == 0.0d ? 0.0d : (hits * 100.0d) / total;
         }
 
         public long getApiRequestsSaved() {
@@ -649,6 +658,19 @@ public final class TranslationCache {
                 // Best-effort close during runtime teardown.
             }
             helper = null;
+        }
+    }
+
+    /** Stop the debounced statistics worker during LSPosed hot reload. */
+    private void closeStatisticsScheduler() {
+        statisticsScheduler.shutdownNow();
+        try {
+            if (!statisticsScheduler.awaitTermination(500L, TimeUnit.MILLISECONDS)) {
+                ProjectLog.warnOnce("cache.stats.scheduler.shutdown_timeout",
+                        "local translation cache statistics scheduler shutdown timed out");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
