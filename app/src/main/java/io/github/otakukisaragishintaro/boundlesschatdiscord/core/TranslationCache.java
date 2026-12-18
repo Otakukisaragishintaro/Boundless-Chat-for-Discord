@@ -113,6 +113,30 @@ public final class TranslationCache {
         }
     }
 
+    /** Publish aggregate statistics through the UID-checked module provider. */
+    public void publishStatisticsToModule(CacheStatistics statistics) {
+        if (statistics == null) return;
+        Context context = sContext;
+        String modulePackageName = sModulePackageName;
+        if (context == null || modulePackageName == null || modulePackageName.isEmpty()) {
+            ProjectLog.warnOnce("cache.stats.publish.context_missing",
+                    "local translation cache statistics publish skipped reason=module_endpoint_unavailable");
+            return;
+        }
+        try {
+            boolean published = CacheCountProvider.publishStatistics(context, modulePackageName,
+                    statistics.hits, statistics.misses, statistics.lastHitAt);
+            if (!published) {
+                ProjectLog.warnOnce("cache.stats.publish.rejected",
+                        "local translation cache statistics publish failed reason=provider_rejected");
+            }
+        } catch (Throwable failure) {
+            ProjectLog.warnOnce("cache.stats.publish.failed",
+                    "local translation cache statistics publish failed errorClass="
+                            + failure.getClass().getSimpleName());
+        }
+    }
+
     public static TranslationCache get() {
         TranslationCache cache = sInstance;
         if (cache == null) {
