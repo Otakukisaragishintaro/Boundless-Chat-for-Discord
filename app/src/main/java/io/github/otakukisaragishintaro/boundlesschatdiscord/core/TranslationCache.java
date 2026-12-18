@@ -30,6 +30,7 @@ public final class TranslationCache {
     private static final int DEFAULT_DISK_ENTRIES = 100000;
     private static final String DATABASE_NAME = "boundless_translation_cache.db";
     private static final String TABLE = "translations";
+    private static final String STATS_TABLE = "cache_statistics";
     private static final int DIAGNOSTIC_QUEUE_CAPACITY = 256;
     private static final AtomicLong DROPPED_DIAGNOSTIC_LOGS = new AtomicLong();
 
@@ -135,6 +136,7 @@ public final class TranslationCache {
             TranslationCache old = sInstance;
             sInstance = null;
             if (old != null) {
+                old.flushStatistics();
                 old.closeDatabase();
                 old.closeCountPublisher();
             }
@@ -148,6 +150,11 @@ public final class TranslationCache {
     /** -1 means not loaded yet; after initialization this tracks SQLite rows incrementally. */
     private int diskEntryCount = -1;
     @Nullable private volatile java.util.function.IntConsumer countListener;
+    @Nullable private volatile java.util.function.Consumer<CacheStatistics> statisticsListener;
+    private long pendingHits;
+    private long pendingMisses;
+    private long pendingLastHitAt;
+    private boolean statisticsFlushScheduled;
     private final LinkedHashMap<String, String> memory;
     private DatabaseHelper helper;
     private SQLiteDatabase database;
@@ -195,7 +202,10 @@ public final class TranslationCache {
     public synchronized String get(String key) {
         if (key == null || key.isEmpty()) return null;
         String cached = memory.get(key);
-        if (cached != null) return cached;
+        if (cached != null) {
+            recordCacheHit();
+            return cached;
+        }
 
         SQLiteDatabase db = database();
         if (db == null) return null;
@@ -203,13 +213,20 @@ public final class TranslationCache {
         try {
             cursor = db.query(TABLE, new String[]{"translated"},
                     "cache_key=?", new String[]{key}, null, null, null, "1");
-            if (!cursor.moveToFirst()) return null;
+            if (!cursor.moveToFirst()) {
+                recordCacheMiss();
+                return null;
+            }
             cached = cursor.getString(0);
-            if (cached == null || cached.isEmpty()) return null;
-            memory.put(key, cached);
+            if (cached == null || cached.isEmpty()) {
+                recordCacheMiss();
+                return null;
+            }
             ContentValues touch = new ContentValues();
             touch.put("last_access", System.currentTimeMillis());
             db.update(TABLE, touch, "cache_key=?", new String[]{key});
+            memory.put(key, cached);
+            recordCacheHit();
             return cached;
         } catch (Throwable failure) {
             ProjectLog.warnOnce("cache.read.failed",
@@ -219,6 +236,188 @@ public final class TranslationCache {
             return null;
         } finally {
             if (cursor != null) cursor.close();
+        }
+    }
+
+    /** A successful cache lookup is one hit, regardless of whether it came from memory or SQLite. */
+    private void recordCacheHit() {
+        pendingHits++;
+        pendingLastHitAt = System.currentTimeMillis();
+        scheduleStatisticsFlush();
+    }
+
+    /** Only a completed SQLite lookup that found no usable translation is a valid miss. */
+    private void recordCacheMiss() {
+        pendingMisses++;
+        scheduleStatisticsFlush();
+    }
+
+    private void scheduleStatisticsFlush() {
+        if (statisticsFlushScheduled) return;
+        statisticsFlushScheduled = true;
+        try {
+            countPublisher.execute(this::flushStatistics);
+        } catch (RejectedExecutionException rejected) {
+            statisticsFlushScheduled = false;
+            ProjectLog.warnOnce("cache.stats.flush.schedule_failed",
+                    "local translation cache statistics flush scheduling failed reason=publisher_rejected");
+        }
+    }
+
+    /** Merge pending counters in the background; the synchronized cache lock serializes reset. */
+    private synchronized void flushStatistics() {
+        try {
+            if (pendingHits == 0L && pendingMisses == 0L) return;
+            SQLiteDatabase db = database();
+            if (db == null) return;
+            long hits = pendingHits;
+            long misses = pendingMisses;
+            long lastHitAt = pendingLastHitAt;
+            db.execSQL("UPDATE " + STATS_TABLE
+                            + " SET hits=hits+?, misses=misses+?, "
+                            + "last_hit_at=MAX(last_hit_at, ?) WHERE id=1",
+                    new Object[]{hits, misses, lastHitAt});
+            pendingHits = 0L;
+            pendingMisses = 0L;
+            pendingLastHitAt = 0L;
+            publishStatistics(db);
+        } catch (Throwable failure) {
+            ProjectLog.warnOnce("cache.stats.flush.failed",
+                    "local translation cache statistics flush failed errorClass="
+                            + failure.getClass().getSimpleName());
+        } finally {
+            statisticsFlushScheduled = false;
+        }
+    }
+
+    /** Persistent totals plus the current not-yet-flushed batch. Returns null on storage errors. */
+    @Nullable
+    public synchronized CacheStatistics getStatistics() {
+        SQLiteDatabase db = database();
+        if (db == null) return null;
+        Cursor cursor = null;
+        try {
+            cursor = db.rawQuery("SELECT hits, misses, last_hit_at FROM "
+                    + STATS_TABLE + " WHERE id=1", null);
+            if (!cursor.moveToFirst()) return null;
+            return new CacheStatistics(
+                    cursor.getLong(0) + pendingHits,
+                    cursor.getLong(1) + pendingMisses,
+                    Math.max(cursor.getLong(2), pendingLastHitAt));
+        } catch (Throwable failure) {
+            ProjectLog.warnOnce("cache.stats.read.failed",
+                    "local translation cache statistics read failed errorClass="
+                            + failure.getClass().getSimpleName());
+            return null;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
+    /** Attach the statistics publisher and publish the persisted snapshot off the render thread. */
+    public synchronized void setStatisticsListener(
+            @Nullable java.util.function.Consumer<CacheStatistics> listener) {
+        statisticsListener = listener;
+        if (listener == null) return;
+        try {
+            countPublisher.execute(() -> {
+                synchronized (TranslationCache.this) {
+                    SQLiteDatabase db = database();
+                    if (db != null) publishStatistics(db);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            ProjectLog.warnOnce("cache.stats.publish.schedule_failed",
+                    "local translation cache statistics publish scheduling failed reason=publisher_rejected");
+        }
+    }
+
+    private void publishStatistics(SQLiteDatabase db) {
+        java.util.function.Consumer<CacheStatistics> listener = statisticsListener;
+        if (listener == null) return;
+        CacheStatistics statistics = readStatistics(db);
+        if (statistics == null) return;
+        try {
+            listener.accept(statistics);
+        } catch (Throwable failure) {
+            ProjectLog.warnOnce("cache.stats.publish.failed",
+                    "local translation cache statistics publish failed errorClass="
+                            + failure.getClass().getSimpleName());
+        }
+    }
+
+    @Nullable
+    private CacheStatistics readStatistics(SQLiteDatabase db) {
+        Cursor cursor = null;
+        try {
+            cursor = db.rawQuery("SELECT hits, misses, last_hit_at FROM "
+                    + STATS_TABLE + " WHERE id=1", null);
+            if (!cursor.moveToFirst()) return null;
+            return new CacheStatistics(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2));
+        } catch (Throwable failure) {
+            ProjectLog.warnOnce("cache.stats.read.failed",
+                    "local translation cache statistics read failed errorClass="
+                            + failure.getClass().getSimpleName());
+            return null;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
+    /** Reset counters only; translation rows and the memory LRU remain untouched. */
+    public synchronized boolean resetStatistics() {
+        SQLiteDatabase db = database();
+        if (db == null) return false;
+        try {
+            db.beginTransaction();
+            try {
+                db.execSQL("UPDATE " + STATS_TABLE
+                        + " SET hits=0, misses=0, last_hit_at=0 WHERE id=1");
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            pendingHits = 0L;
+            pendingMisses = 0L;
+            pendingLastHitAt = 0L;
+            try {
+                countPublisher.execute(() -> {
+                    synchronized (TranslationCache.this) {
+                        SQLiteDatabase current = database();
+                        if (current != null) publishStatistics(current);
+                    }
+                });
+            } catch (RejectedExecutionException rejected) {
+                ProjectLog.warnOnce("cache.stats.reset.publish_failed",
+                        "local translation cache reset statistics publish scheduling failed");
+            }
+            return true;
+        } catch (Throwable failure) {
+            ProjectLog.warn("local translation cache statistics reset failed errorClass="
+                    + failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** Immutable, privacy-safe aggregate statistics; no cache keys or message content are exposed. */
+    public static final class CacheStatistics {
+        public final long hits;
+        public final long misses;
+        public final long lastHitAt;
+
+        CacheStatistics(long hits, long misses, long lastHitAt) {
+            this.hits = Math.max(0L, hits);
+            this.misses = Math.max(0L, misses);
+            this.lastHitAt = Math.max(0L, lastHitAt);
+        }
+
+        public double getHitRatePercent() {
+            long total = hits + misses;
+            return total == 0L ? 0.0d : (hits * 100.0d) / total;
+        }
+
+        public long getApiRequestsSaved() {
+            return hits;
         }
     }
 
@@ -486,7 +685,7 @@ public final class TranslationCache {
 
     private static final class DatabaseHelper extends SQLiteOpenHelper {
         DatabaseHelper(Context context) {
-            super(context, DATABASE_NAME, null, 1);
+            super(context, DATABASE_NAME, null, 2);
             setWriteAheadLoggingEnabled(true);
         }
 
@@ -498,11 +697,25 @@ public final class TranslationCache {
                     + "last_access INTEGER NOT NULL)");
             db.execSQL("CREATE INDEX idx_" + TABLE + "_last_access ON "
                     + TABLE + "(last_access)");
+            createStatisticsTable(db);
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            // Version 1 is the first persistent schema. Future upgrades must preserve entries.
+            if (oldVersion < 2) {
+                // Add aggregate statistics without rebuilding or deleting existing translations.
+                createStatisticsTable(db);
+            }
+        }
+
+        private void createStatisticsTable(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS " + STATS_TABLE + " ("
+                    + "id INTEGER PRIMARY KEY CHECK(id=1),"
+                    + "hits INTEGER NOT NULL DEFAULT 0,"
+                    + "misses INTEGER NOT NULL DEFAULT 0,"
+                    + "last_hit_at INTEGER NOT NULL DEFAULT 0)");
+            db.execSQL("INSERT OR IGNORE INTO " + STATS_TABLE
+                    + " (id, hits, misses, last_hit_at) VALUES (1, 0, 0, 0)");
         }
     }
 }
