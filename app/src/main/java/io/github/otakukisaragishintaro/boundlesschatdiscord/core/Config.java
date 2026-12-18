@@ -36,6 +36,8 @@ public final class Config {
     public static final String KEY_CACHE_ENTRY_COUNT = "translation_cache_entry_count";
     /** 设置页通过此一次性命令请求清空缓存；该命令不参与普通配置同步。 */
     public static final String KEY_CACHE_CLEAR_REQUEST = "translation_cache_clear_request";
+    /** Settings-page command to reset aggregate cache statistics without deleting translations. */
+    public static final String KEY_CACHE_STATS_RESET_REQUEST = "translation_cache_stats_reset_request";
 
     // ---- 项目日志（不参与翻译配置版本）----
     public static final String KEY_LOGGING_ENABLED = "logging_enabled";
