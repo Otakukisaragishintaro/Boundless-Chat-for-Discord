@@ -353,7 +353,7 @@ public final class TranslationCache {
         statisticsListener = listener;
         if (listener == null) return;
         try {
-            countPublisher.execute(() -> {
+            statisticsScheduler.execute(() -> {
                 synchronized (TranslationCache.this) {
                     SQLiteDatabase db = database();
                     if (db != null) publishStatistics(db);
