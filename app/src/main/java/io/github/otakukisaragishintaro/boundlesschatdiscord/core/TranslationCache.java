@@ -275,6 +275,9 @@ public final class TranslationCache {
 
     /** A successful cache lookup is one hit, regardless of whether it came from memory or SQLite. */
     private void recordCacheHit() {
+        // Pure in-memory unit-test instances have no Discord database and must not start
+        // background workers or emit diagnostics into unrelated test log captures.
+        if (sContext == null) return;
         pendingHits++;
         pendingLastHitAt = System.currentTimeMillis();
         scheduleStatisticsFlush();
@@ -282,6 +285,7 @@ public final class TranslationCache {
 
     /** Only a completed SQLite lookup that found no usable translation is a valid miss. */
     private void recordCacheMiss() {
+        if (sContext == null) return;
         pendingMisses++;
         scheduleStatisticsFlush();
     }
