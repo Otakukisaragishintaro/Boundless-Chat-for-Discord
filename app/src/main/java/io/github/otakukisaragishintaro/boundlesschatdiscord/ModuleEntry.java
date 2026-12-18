@@ -495,8 +495,9 @@ public class ModuleEntry extends XposedModule {
             }
             cacheCommandPreferences = remote;
             remote.registerOnSharedPreferenceChangeListener(cacheCommandListener);
-            // 同时处理 Discord 未运行期间由设置页发出的清空请求。
+            // 同时处理 Discord 未运行期间由设置页发出的缓存清空和统计重置请求。
             handleCacheClearCommand(remote);
+            handleCacheStatisticsResetCommand(remote);
         } catch (Throwable failure) {
             ProjectLog.warn("cache command listener unavailable errorClass="
                     + failure.getClass().getSimpleName());
