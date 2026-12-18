@@ -505,7 +505,7 @@ public class ModuleEntry extends XposedModule {
     }
 
     /**
-     * Attach the cache's count publisher to the current libxposed remote preferences.
+     * Attach the cache count and aggregate statistics publishers.
      * This is separate from the clear-command listener because hot reload recreates the
      * cache singleton but does not replay Application.attach or package lifecycle callbacks.
      */
