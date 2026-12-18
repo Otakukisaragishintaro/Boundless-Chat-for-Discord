@@ -14,7 +14,7 @@
 - Preserve Discord-hosted Markdown structure, links, emoji, mentions, and code nodes. Reject translations that cannot be safely mapped back to the original structure.
 - Keep reply previews synchronized with the referenced message’s translation state.
 - Support poll titles while preserving poll options, images, and interactions.
-- Configure an API endpoint, model, target language, request headers, and one of three protocols: OpenAI Compatible, OpenAI Responses, or Anthropic Messages. Streaming and non-streaming requests are supported.
+- Configure an API endpoint, model, target language, request headers, and one of three protocols: OpenAI Compatible, OpenAI Responses, or Anthropic Messages. Fetch and search the provider's model list when its standard `/models` endpoint is available, or enter a model ID manually. Streaming and non-streaming requests are supported.
 - Configure server- and channel-level translation rules. Channel rules take precedence over server rules, followed by the default policy.
 - Add up to eight outbound translation buttons. Each button has its own display label, target language, and prompt. A button translates the current draft and uses Discord’s native send action; it does not change the incoming-message translation language.
 - Test configuration, connectivity, incoming translation, and outbound translation from the settings screen.
@@ -29,6 +29,8 @@
 
 Only the listed Discord versions are currently supported. Thread previews, image OCR, voice, and general UI text translation are not supported.
 
+Model discovery uses the common `GET {API base URL}/models` convention. For example, DeepSeek uses `https://api.deepseek.com`; Gemini's OpenAI-compatible endpoint uses `https://generativelanguage.googleapis.com/v1beta/openai`. A provider or gateway that does not expose this endpoint can still be used by entering the model ID manually.
+
 ## Requirements
 
 - Android 8.0 or later
@@ -40,7 +42,7 @@ Only the listed Discord versions are currently supported. Thread previews, image
 
 1. Install the module APK.
 2. Open LSPosed, enable **Boundless Chat for Discord**, and add the official Discord package `com.discord` to the module scope.
-3. Open the module settings and enter your translation API base URL, API key, and model. Select the protocol and incoming target language.
+3. Open the module settings and enter your translation API base URL and API key. Select the protocol and incoming target language. Use **Fetch models** beside the model field to search and select a model, or enter its ID manually.
 4. Save the configuration and wait for LSPosed synchronization to succeed. Force-stop and restart Discord.
 5. Run **Configuration check**, **Test connection**, and **Test translation** before using the module. **Test outbound translation** validates the send-translation configuration without sending a Discord message.
 
