@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.IdentityHashMap;
+import java.text.DateFormat;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -104,8 +105,14 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
     /** Listen to the count persisted by CacheCountProvider in this app's private preferences. */
     private final SharedPreferences.OnSharedPreferenceChangeListener cacheCountListener =
             (shared, key) -> {
-                if (CacheCountProvider.KEY_ENTRY_COUNT.equals(key)) {
-                    mainHandler.post(this::updateCacheEntryCount);
+                if (CacheCountProvider.KEY_ENTRY_COUNT.equals(key)
+                        || CacheCountProvider.KEY_HIT_COUNT.equals(key)
+                        || CacheCountProvider.KEY_MISS_COUNT.equals(key)
+                        || CacheCountProvider.KEY_LAST_HIT_AT.equals(key)) {
+                    mainHandler.post(() -> {
+                        updateCacheEntryCount();
+                        updateCacheStatistics();
+                    });
                 }
             };
     @Nullable
@@ -177,6 +184,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
     private Switch cacheEnabledInput;
     private EditText cacheLimitInput;
     private TextView cacheEntryCountText;
+    private TextView cacheStatisticsText;
     private Button cacheSettingsButton;
     private Button apiSettingsButton;
     private Button experimentalSettingsButton;
@@ -198,6 +206,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
     @Nullable private View experimentalSettingsPage;
     @Nullable private String activeSettingsPage;
     private Button clearCacheButton;
+    private Button resetCacheStatisticsButton;
     private Switch streamingInput;
     private TextView enabledHint;
     private TextView loggingHint;
@@ -270,6 +279,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
             cacheCountPrefs.registerOnSharedPreferenceChangeListener(cacheCountListener);
         }
         updateCacheEntryCount();
+        updateCacheStatistics();
         XposedServiceConnectionHolder.bind(this);
         persistence.start();
         if (pendingScopeEditor != null && configurationLoaded && !persistence.isLoading()) openScopeEditor();
@@ -628,6 +638,13 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         cacheEntryCountText = new TextView(this);
         cacheEntryCountText.setTextSize(13f);
         cacheBacking.addView(cacheEntryCountText, matchWrap());
+        cacheStatisticsText = new TextView(this);
+        cacheStatisticsText.setTextSize(13f);
+        cacheBacking.addView(cacheStatisticsText, matchWrap());
+        resetCacheStatisticsButton = new Button(this);
+        resetCacheStatisticsButton.setText(R.string.button_reset_cache_statistics);
+        resetCacheStatisticsButton.setOnClickListener(v -> confirmResetCacheStatistics());
+        cacheBacking.addView(resetCacheStatisticsButton, matchWrap());
         TextView cacheRecommendation = new TextView(this);
         cacheRecommendation.setTextSize(12f);
         cacheRecommendation.setText(R.string.hint_cache_recommended);
@@ -1848,6 +1865,7 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         if (persistedConfigInvalid) return;
         showSettingsSubpage(PAGE_CACHE, R.string.menu_translation_cache, cacheBacking);
         updateCacheEntryCount();
+        updateCacheStatistics();
     }
 
     /** 打开 API 与请求协议独立页面。 */
@@ -1969,11 +1987,55 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
         cacheEntryCountText.setText(getString(R.string.label_cache_entry_count, count));
     }
 
+    /** Display aggregate cache usage without exposing cache keys or message content. */
+    private void updateCacheStatistics() {
+        if (cacheStatisticsText == null) return;
+        long hits = cacheCountPrefs == null ? 0L
+                : cacheCountPrefs.getLong(CacheCountProvider.KEY_HIT_COUNT, 0L);
+        long misses = cacheCountPrefs == null ? 0L
+                : cacheCountPrefs.getLong(CacheCountProvider.KEY_MISS_COUNT, 0L);
+        long lastHitAt = cacheCountPrefs == null ? 0L
+                : cacheCountPrefs.getLong(CacheCountProvider.KEY_LAST_HIT_AT, 0L);
+        double total = (double) hits + (double) misses;
+        double hitRate = total == 0.0d ? 0.0d : hits * 100.0d / total;
+        String lastHit = lastHitAt > 0L
+                ? DateFormat.getDateTimeInstance().format(new Date(lastHitAt))
+                : getString(R.string.label_cache_last_hit_never);
+        cacheStatisticsText.setText(getString(R.string.label_cache_statistics,
+                hits, misses, hitRate, hits, lastHit));
+    }
+
     private void updateCacheControls() {
         if (cacheLimitInput != null) {
             // 容量是独立设置；即使关闭缓存也允许预先修改。
             cacheLimitInput.setEnabled(configurationLoaded && !persistedConfigInvalid);
         }
+    }
+
+    private void confirmResetCacheStatistics() {
+        if (!started || destroyed || remotePrefs == null || persistedConfigInvalid) {
+            Toast.makeText(this, R.string.status_cache_stats_reset_unavailable,
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.button_reset_cache_statistics)
+                .setMessage(R.string.confirm_reset_cache_statistics)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.button_reset_cache_statistics, (dialog, which) -> {
+                    try {
+                        boolean next = !remotePrefs.getBoolean(
+                                Config.KEY_CACHE_STATS_RESET_REQUEST, false);
+                        remotePrefs.edit().putBoolean(
+                                Config.KEY_CACHE_STATS_RESET_REQUEST, next).apply();
+                        Toast.makeText(this, R.string.status_cache_stats_reset_requested,
+                                Toast.LENGTH_LONG).show();
+                    } catch (Throwable failure) {
+                        Toast.makeText(this, R.string.status_cache_stats_reset_unavailable,
+                                Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
     }
 
     private void confirmClearTranslationCache() {

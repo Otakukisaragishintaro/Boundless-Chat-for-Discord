@@ -226,6 +226,12 @@
     <string name="hint_cache_limit">输入 1 到 1,000,000 之间的整数。关闭缓存时也可以提前修改容量。</string>
     <string name="hint_cache_recommended">建议设置为 100,000 到 1,000,000 条。实际占用取决于译文长度和 SQLite 存储开销。</string>
     <string name="label_cache_entry_count">已保存的译文：%1$d 条</string>
+    <string name="label_cache_statistics">累计命中：%1$d 次\n有效未命中：%2$d 次\n命中率：%3$.1f%%\n节省 API 请求：%4$d 次\n最近命中：%5$s</string>
+    <string name="label_cache_last_hit_never">尚无命中记录</string>
+    <string name="button_reset_cache_statistics">重置缓存统计</string>
+    <string name="confirm_reset_cache_statistics">仅重置命中、未命中次数和最近命中时间？已保存的译文不会被删除。</string>
+    <string name="status_cache_stats_reset_requested">已向 Discord 发送重置统计请求。</string>
+    <string name="status_cache_stats_reset_unavailable">无法联系 Discord 模块。请打开 Discord 并确认 LSPosed 已连接，然后重试。</string>
     <string name="label_cache_count_unavailable">当前未连接 Discord，暂时无法读取缓存数量。</string>
     <string name="error_cache_limit">请输入 1 到 1,000,000 之间的整数。</string>
     <string name="button_apply_cache_limit">应用容量设置</string>
