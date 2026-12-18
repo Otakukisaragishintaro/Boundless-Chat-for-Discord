@@ -226,6 +226,12 @@
     <string name="hint_cache_limit">Enter a whole number from 1 to 1,000,000. You can change the capacity while the cache is disabled.</string>
     <string name="hint_cache_recommended">Recommended capacity: 100,000 to 1,000,000 entries. Actual storage depends on translation length and SQLite overhead.</string>
     <string name="label_cache_entry_count">Saved translations: %1$d</string>
+    <string name="label_cache_statistics">Cache hits: %1$d\nValid misses: %2$d\nHit rate: %3$.1f%%\nAPI requests saved: %4$d\nLast hit: %5$s</string>
+    <string name="label_cache_last_hit_never">Never</string>
+    <string name="button_reset_cache_statistics">Reset cache statistics</string>
+    <string name="confirm_reset_cache_statistics">Reset hit and miss counters only? Saved translations will remain unchanged.</string>
+    <string name="status_cache_stats_reset_requested">Cache statistics reset request sent to Discord.</string>
+    <string name="status_cache_stats_reset_unavailable">Unable to contact the Discord module. Open Discord and reconnect LSPosed, then try again.</string>
     <string name="label_cache_count_unavailable">Discord is not connected; the cache count is unavailable.</string>
     <string name="error_cache_limit">Enter a whole number from 1 to 1,000,000.</string>
     <string name="button_apply_cache_limit">Apply capacity</string>
