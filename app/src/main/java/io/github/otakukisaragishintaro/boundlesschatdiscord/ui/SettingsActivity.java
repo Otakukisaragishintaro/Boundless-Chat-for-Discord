@@ -1996,8 +1996,8 @@ public class SettingsActivity extends Activity implements XposedServiceConnectio
                 : cacheCountPrefs.getLong(CacheCountProvider.KEY_MISS_COUNT, 0L);
         long lastHitAt = cacheCountPrefs == null ? 0L
                 : cacheCountPrefs.getLong(CacheCountProvider.KEY_LAST_HIT_AT, 0L);
-        long total = hits + misses;
-        double hitRate = total == 0L ? 0.0d : hits * 100.0d / total;
+        double total = (double) hits + (double) misses;
+        double hitRate = total == 0.0d ? 0.0d : hits * 100.0d / total;
         String lastHit = lastHitAt > 0L
                 ? DateFormat.getDateTimeInstance().format(new Date(lastHitAt))
                 : getString(R.string.label_cache_last_hit_never);
