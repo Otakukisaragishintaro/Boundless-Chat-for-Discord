@@ -77,6 +77,8 @@ public class ModuleEntry extends XposedModule {
             (sharedPreferences, key) -> {
                 if (Config.KEY_CACHE_CLEAR_REQUEST.equals(key)) {
                     handleCacheClearCommand(sharedPreferences);
+                } else if (Config.KEY_CACHE_STATS_RESET_REQUEST.equals(key)) {
+                    handleCacheStatisticsResetCommand(sharedPreferences);
                 }
             };
 
@@ -510,7 +512,8 @@ public class ModuleEntry extends XposedModule {
         try {
             TranslationCache cache = TranslationCache.get();
             cache.setCountListener(cache::publishEntryCountToModule);
-            ProjectLog.info("local translation cache count publisher attached");
+            cache.setStatisticsListener(cache::publishStatisticsToModule);
+            ProjectLog.info("local translation cache count and statistics publishers attached");
         } catch (Throwable failure) {
             ProjectLog.warn("cache count publisher attach failed errorClass="
                     + failure.getClass().getSimpleName());
@@ -530,6 +533,27 @@ public class ModuleEntry extends XposedModule {
             }
         } catch (Throwable failure) {
             ProjectLog.warn("cache clear command failed errorClass="
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private void handleCacheStatisticsResetCommand(SharedPreferences remote) {
+        SharedPreferences state = cacheCommandState;
+        if (remote == null || state == null) return;
+        try {
+            boolean request = remote.getBoolean(Config.KEY_CACHE_STATS_RESET_REQUEST, false);
+            boolean handled = state.getBoolean(Config.KEY_CACHE_STATS_RESET_REQUEST, false);
+            if (request != handled) {
+                boolean reset = TranslationCache.get().resetStatistics();
+                if (reset) {
+                    state.edit().putBoolean(Config.KEY_CACHE_STATS_RESET_REQUEST, request).commit();
+                    ProjectLog.info("local translation cache statistics reset by settings command");
+                } else {
+                    ProjectLog.warn("local translation cache statistics reset not completed reason=database_unavailable");
+                }
+            }
+        } catch (Throwable failure) {
+            ProjectLog.warn("cache statistics reset command failed errorClass="
                     + failure.getClass().getSimpleName());
         }
     }
