@@ -414,7 +414,7 @@ public final class TranslationCache {
             pendingMisses = 0L;
             pendingLastHitAt = 0L;
             try {
-                countPublisher.execute(() -> {
+                statisticsScheduler.execute(() -> {
                     synchronized (TranslationCache.this) {
                         SQLiteDatabase current = database();
                         if (current != null) publishStatistics(current);
