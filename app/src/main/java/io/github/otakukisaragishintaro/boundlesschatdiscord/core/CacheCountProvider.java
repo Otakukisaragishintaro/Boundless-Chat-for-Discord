@@ -28,9 +28,16 @@ import androidx.annotation.Nullable;
 public final class CacheCountProvider extends ContentProvider {
     public static final String PREFERENCES_NAME = "boundless_cache_count";
     public static final String KEY_ENTRY_COUNT = "entry_count";
+    public static final String KEY_HIT_COUNT = "hit_count";
+    public static final String KEY_MISS_COUNT = "miss_count";
+    public static final String KEY_LAST_HIT_AT = "last_hit_at";
 
     private static final String AUTHORITY_SUFFIX = ".cache-count";
     private static final String METHOD_PUBLISH_COUNT = "publish_count";
+    private static final String METHOD_PUBLISH_STATS = "publish_stats";
+    private static final String EXTRA_HIT_COUNT = "hit_count";
+    private static final String EXTRA_MISS_COUNT = "miss_count";
+    private static final String EXTRA_LAST_HIT_AT = "last_hit_at";
     private static final String EXTRA_ENTRY_COUNT = "entry_count";
     private static final String EXTRA_PUBLISHED = "published";
     private static final String METHOD_PUBLISH_LOG = "publish_log";
@@ -173,6 +180,22 @@ public final class CacheCountProvider extends ContentProvider {
         return published;
     }
 
+    /** Publish aggregate cache statistics; no cache keys or message contents cross the process boundary. */
+    public static boolean publishStatistics(@NonNull Context targetContext,
+                                            @NonNull String modulePackageName,
+                                            long hits, long misses, long lastHitAt) {
+        if (modulePackageName.isEmpty() || hits < 0L || misses < 0L || lastHitAt < 0L) {
+            return false;
+        }
+        Bundle extras = new Bundle();
+        extras.putLong(EXTRA_HIT_COUNT, hits);
+        extras.putLong(EXTRA_MISS_COUNT, misses);
+        extras.putLong(EXTRA_LAST_HIT_AT, lastHitAt);
+        Bundle response = targetContext.getContentResolver().call(
+                modulePackageName + AUTHORITY_SUFFIX, METHOD_PUBLISH_STATS, null, extras);
+        return response != null && response.getBoolean(EXTRA_PUBLISHED, false);
+    }
+
     /** Publish one diagnostic event from Discord through the same UID-checked Provider. */
     public static boolean publishLog(@NonNull Context targetContext,
                                      @NonNull String modulePackageName,
@@ -242,6 +265,28 @@ public final class CacheCountProvider extends ContentProvider {
                     extras.getString(EXTRA_LOG_MESSAGE, ""),
                     extras.getString(EXTRA_LOG_REQUEST_ID, ""));
             return publishResult(stored);
+        }
+        if (METHOD_PUBLISH_STATS.equals(method)) {
+            if (!isDiscordCaller()) {
+                throw new SecurityException("Only the Discord package may publish cache statistics");
+            }
+            if (extras == null) return publishResult(false);
+            long hits = extras.getLong(EXTRA_HIT_COUNT, -1L);
+            long misses = extras.getLong(EXTRA_MISS_COUNT, -1L);
+            long lastHitAt = extras.getLong(EXTRA_LAST_HIT_AT, -1L);
+            if (hits < 0L || misses < 0L || lastHitAt < 0L) {
+                return publishResult(false);
+            }
+            Context context = getContext();
+            if (context == null) return publishResult(false);
+            SharedPreferences preferences = context.getSharedPreferences(
+                    PREFERENCES_NAME, Context.MODE_PRIVATE);
+            boolean saved = preferences.edit()
+                    .putLong(KEY_HIT_COUNT, hits)
+                    .putLong(KEY_MISS_COUNT, misses)
+                    .putLong(KEY_LAST_HIT_AT, lastHitAt)
+                    .commit();
+            return publishResult(saved);
         }
         if (!METHOD_PUBLISH_COUNT.equals(method)) {
             return null;
