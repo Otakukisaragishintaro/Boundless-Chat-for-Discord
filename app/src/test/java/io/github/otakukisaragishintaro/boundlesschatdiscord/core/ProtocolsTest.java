@@ -64,7 +64,7 @@ public class ProtocolsTest {
         assertEquals(2, messages.length());
         assertEquals("system", messages.getJSONObject(0).getString("role"));
         // 系统提示词 = 用户配置 + 请求层追加的包装协议说明（WRAPPER_RULE）。
-        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT),
+        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT, "hii everyone"),
                 messages.getJSONObject(0).getString("content"));
         assertEquals("user", messages.getJSONObject(1).getString("role"));
         // 待翻译正文整体包进 <translate> 标签。
@@ -89,7 +89,7 @@ public class ProtocolsTest {
                 "hii everyone", Config.DEF_SYSTEM_PROMPT, Config.DEF_MODEL);
         JSONObject json = new JSONObject(body);
         assertEquals(Config.DEF_MODEL, json.getString("model"));
-        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT),
+        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT, "hii everyone"),
                 json.getString("instructions"));
         assertEquals(Protocols.WRAPPER_OPEN + "hii everyone" + Protocols.WRAPPER_CLOSE,
                 json.getString("input"));
@@ -106,7 +106,7 @@ public class ProtocolsTest {
                 "hii everyone", Config.DEF_SYSTEM_PROMPT, Config.DEF_MODEL);
         JSONObject json = new JSONObject(body);
         assertEquals(Config.DEF_MODEL, json.getString("model"));
-        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT),
+        assertEquals(expectedPrompt(Config.DEF_SYSTEM_PROMPT, "hii everyone"),
                 json.getString("system"));
         JSONArray messages = json.getJSONArray("messages");
         assertEquals(1, messages.length());
@@ -138,13 +138,18 @@ public class ProtocolsTest {
     public void configuredPromptIsTrimmedAndWrapperRuleIsAppended() throws Exception {
         JSONObject body = new JSONObject(Protocols.requestBody(
                 Config.PROTOCOL_OPENAI_COMPATIBLE, "hello", "  prompt \n", "model", false));
-        assertEquals(expectedPrompt("prompt"),
+        assertEquals(expectedPrompt("prompt", "hello"),
                 body.getJSONArray("messages").getJSONObject(0).getString("content"));
     }
 
-    private static String expectedPrompt(String prompt) {
+    private static String expectedPrompt(String prompt, String sourceText) {
+        String inventory = sourceText.contains("<keep")
+                ? " For this request, the exact source-marker inventory is: <keep1/>."
+                        + " Output every listed marker exactly once and do not output any marker outside this inventory."
+                : " For this request, the exact source-marker inventory is: NONE."
+                        + " No protected marker is present; do not output any keep marker.";
         return prompt + "\n\n" + Protocols.WRAPPER_RULE + "\n\n"
-                + Protocols.protectionPromptFor(Config.DEF_TARGET_LANG);
+                + Protocols.protectionPromptFor(Config.DEF_TARGET_LANG) + inventory;
     }
 
     // ------------------------------------------------------------ 流式响应提取
@@ -349,14 +354,14 @@ public class ProtocolsTest {
                 Config.PROTOCOL_OPENAI_COMPATIBLE, nasty, prompt, "m"));
         assertEquals(Protocols.WRAPPER_OPEN + nasty + Protocols.WRAPPER_CLOSE,
                 compat.getJSONArray("messages").getJSONObject(1).getString("content"));
-        assertEquals(expectedPrompt(prompt),
+        assertEquals(expectedPrompt(prompt, nasty),
                 compat.getJSONArray("messages").getJSONObject(0).getString("content"));
 
         JSONObject responses = new JSONObject(requestBody(
                 Config.PROTOCOL_OPENAI_RESPONSES, nasty, prompt, "m"));
         assertEquals(Protocols.WRAPPER_OPEN + nasty + Protocols.WRAPPER_CLOSE,
                 responses.getString("input"));
-        assertEquals(expectedPrompt(prompt),
+        assertEquals(expectedPrompt(prompt, nasty),
                 responses.getString("instructions"));
     }
 

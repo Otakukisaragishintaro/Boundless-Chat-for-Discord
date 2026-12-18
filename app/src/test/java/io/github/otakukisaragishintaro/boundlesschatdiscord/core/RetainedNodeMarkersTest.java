@@ -162,11 +162,13 @@ public class RetainedNodeMarkersTest {
                     ? body.getJSONArray("messages").getJSONObject(0).getString("content")
                     : body.getString(Config.PROTOCOL_OPENAI_RESPONSES.equals(protocol) ? "instructions" : "system");
             assertEquals("Custom prompt\n\n" + Protocols.WRAPPER_RULE + "\n\n"
-                    + Protocols.protectionPromptFor(Config.DEF_TARGET_LANG), prompt);
-            assertTrue(prompt.contains("<keepN/>"));
+                    + Protocols.protectionPromptFor(Config.DEF_TARGET_LANG)
+                    + " For this request, the exact source-marker inventory is: <keep1/>."
+                    + " Output every listed marker exactly once and do not output any marker outside this inventory.", prompt);
+            assertTrue(prompt.contains("exact source-marker inventory is: <keep1/>"));
             assertFalse(prompt.contains("⟦BCP"));
             assertTrue(prompt.contains("exactly once"));
-            assertTrue(prompt.contains("may move with the same source phrase"));
+            assertTrue(prompt.contains("same source content"));
         }
     }
 }

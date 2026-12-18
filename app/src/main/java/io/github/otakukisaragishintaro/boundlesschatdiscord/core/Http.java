@@ -88,6 +88,14 @@ public final class Http {
                 connection = null;
             }
         }
+
+        /** Allow the same cancellable operation to issue its next sequential page request. */
+        synchronized void prepareForNextCall() throws TranslationException {
+            if (cancelled || connection != null || Thread.currentThread().isInterrupted()) {
+                throw new TranslationException(TranslationException.Kind.CANCELLED, "任务已取消");
+            }
+            used = false;
+        }
     }
 
     public static final class Headers {
@@ -96,6 +104,16 @@ public final class Http {
         public Headers add(String name, String value) {
             if (name != null && !name.isEmpty() && value != null) {
                 pairs.add(new String[]{name, value});
+            }
+            return this;
+        }
+
+        /** Append another validated header collection without exposing its backing list. */
+        public Headers addAll(Headers other) {
+            if (other != null) {
+                for (String[] pair : other.pairs) {
+                    add(pair[0], pair[1]);
+                }
             }
             return this;
         }
@@ -165,6 +183,63 @@ public final class Http {
     Http(int timeoutMs, ConnectionFactory connections) {
         this.timeoutMs = Math.max(1000, timeoutMs);
         this.connections = connections;
+    }
+
+    /** GET JSON metadata through the same bounded, cancellable transport as translation requests. */
+    public Response getJson(String url, Headers headers, Request request) throws TranslationException {
+        HttpURLConnection conn = null;
+        int status = 0;
+        try {
+            request.checkCancelled();
+            conn = connections.open(new URL(url));
+            request.attach(conn);
+            request.checkCancelled();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Accept", "application/json");
+            if (headers != null) {
+                for (String[] pair : headers.pairs) {
+                    conn.setRequestProperty(pair[0], pair[1]);
+                }
+            }
+            request.checkCancelled();
+            status = conn.getResponseCode();
+            request.responseReceived(status);
+            request.checkCancelled();
+            ProjectLog.info("api.models.response httpStatus=" + status);
+            InputStream input = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            request.checkCancelled();
+            String body = readResponse(input, request, new RawDecoder());
+            request.checkCancelled();
+            return new Response(status, body);
+        } catch (TranslationException e) {
+            request.checkCancelled();
+            if (status != 0 && e.httpStatus() == 0) {
+                throw new TranslationException(e.kind(), e.reason(), e.getMessage(), status,
+                        e.getCause());
+            }
+            throw e;
+        } catch (SocketTimeoutException e) {
+            request.checkCancelled();
+            throw new TranslationException(TranslationException.Kind.TIMEOUT,
+                    "模型列表请求超时（" + timeoutMs + "ms）", status, e);
+        } catch (IOException e) {
+            request.checkCancelled();
+            throw new TranslationException(TranslationException.Kind.NETWORK,
+                    "模型列表网络错误：" + e.getClass().getSimpleName(), status, e);
+        } catch (RuntimeException e) {
+            request.checkCancelled();
+            throw new TranslationException(TranslationException.Kind.UNKNOWN,
+                    "模型列表请求失败：" + e.getClass().getSimpleName(), status, e);
+        } finally {
+            if (conn != null) {
+                request.detach(conn);
+                conn.disconnect();
+            }
+        }
     }
 
     public Response postJson(String url, String jsonBody, Headers headers, Request request,

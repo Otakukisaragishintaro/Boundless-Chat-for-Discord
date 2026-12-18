@@ -21,9 +21,11 @@ The module hooks the Discord client. Other Discord versions are not guaranteed t
 - **Protocol**: OpenAI Compatible, OpenAI Responses, or Anthropic Messages, according to your provider.
 - **API URL**: The provider’s base URL, for example `https://api.openai.com/v1`. The module appends the protocol endpoint.
 - **API key**: Your provider-issued credential. Never commit it to a public repository or include it in screenshots.
-- **Model**: A model name supported by your provider.
+- **Model**: Select **Fetch models** to retrieve and search the provider's model IDs, or enter a supported model ID manually.
 - **Target language**: The language used for incoming-message translations.
 - **Streaming**: Enable only when the selected endpoint supports the configured streaming protocol.
+
+Model discovery requests `GET {API base URL}/models` using the current form values. For example, use `https://api.deepseek.com` for DeepSeek or `https://generativelanguage.googleapis.com/v1beta/openai` for Gemini's OpenAI-compatible API. Some gateways do not expose a model-list endpoint; in that case, enter the model ID manually. Fetching models does not save other form changes, and choosing a model only fills the field. Save the configuration through the normal save action.
 
 Run **Configuration check**, **Test connection**, and **Test translation**. These tests validate the provider configuration and translation output; they do not send a Discord message.
 

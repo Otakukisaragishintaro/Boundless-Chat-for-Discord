@@ -18,6 +18,8 @@
 
 请求按所选协议构造，使用系统 `org.json` 和 `HttpURLConnection`。配置校验解析一次额外请求头，实际请求复用并追加协议认证头。默认提示词按目标语言生成；自定义提示词不随目标语言改写。协议层去除提示词首尾空白后，统一附加行段及保留标记规则。
 
+模型列表发现是独立于翻译 POST 请求的设置页操作：使用当前未保存表单中的 API 基础地址、密钥、协议和额外请求头，向 `{API 基础地址}/models` 发送 GET，不提交其他设置草稿。OpenAI Compatible / OpenAI Responses 使用 `Authorization: Bearer`；Anthropic Messages 使用 `x-api-key` 和 `anthropic-version`，并按 `has_more` / `last_id` 读取分页。解析标准 `data[].id`，同时接受 Gemini 兼容列表的 `models[].name` 结构；`models/` 资源前缀会在填入模型 ID 前移除。模型 ID 去重后供搜索选择。此操作不覆盖当前模型，只有用户选择后才更新输入框，并仍由原有保存操作提交。模型列表接口不属于所有第三方网关的强制能力；接口不支持、认证失败、网络错误或响应格式错误均显示具体失败原因，用户仍可手动填写模型 ID。Gemini 官方 OpenAI 兼容地址示例为 `https://generativelanguage.googleapis.com/v1beta/openai`，DeepSeek OpenAI 兼容地址示例为 `https://api.deepseek.com`。
+
 每次请求只创建一个协议 decoder，不切换解析模式。`SseReader` 以空行提交完整事件，支持多行 data、event、注释和 CR/LF/CRLF。Compatible 必须收到 `[DONE]`，Responses 必须收到 `response.completed`，Anthropic 必须收到 `message_stop`；结束后不等待 EOF。缺结束事件、已识别的错误帧、异常停止原因、所读取文本字段类型错误会失败，不返回该请求已收集的部分译文。这些检查不构成完整响应 schema 校验。包装标签回显属于 `Segments` 译文防损坏校验：实际翻译及翻译测试拒绝，连接测试不执行该内容校验。
 
 非流式 Chat 必须显式返回 `finish_reason:"stop"`，并拒绝非 null 的 `message.refusal`、`tool_calls` 和 `function_call`；Anthropic 必须返回字符串 `stop_reason:"end_turn"` 或 `"stop_sequence"`，只拼接 text 内容块，跳过非对象及非 text 项。

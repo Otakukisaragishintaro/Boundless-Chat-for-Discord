@@ -748,7 +748,9 @@ public class ApiTestDiagnosticsTest {
         String wrapped = Protocols.WRAPPER_OPEN + text + Protocols.WRAPPER_CLOSE;
         String prompt = Config.defaultSystemPromptFor(cfg.targetLang) + "\n\n" + Protocols.WRAPPER_RULE;
         if (cfg.protectionPromptEnabled) {
-            prompt += "\n\n" + Protocols.protectionPromptFor(cfg.targetLang);
+            prompt += "\n\n" + Protocols.protectionPromptFor(cfg.targetLang)
+                    + " For this request, the exact source-marker inventory is: NONE."
+                    + " No protected marker is present; do not output any keep marker.";
         }
         if (RESPONSES.equals(cfg.protocol)) {
             assertEquals(wrapped, request.getString("input"));
