@@ -298,29 +298,34 @@ public final class TranslationCache {
     }
 
     /** Merge pending counters in the background; the synchronized cache lock serializes reset. */
-    private synchronized void flushStatistics() {
-        try {
-            if (pendingHits == 0L && pendingMisses == 0L) return;
-            SQLiteDatabase db = database();
-            if (db == null) return;
-            long hits = pendingHits;
-            long misses = pendingMisses;
-            long lastHitAt = pendingLastHitAt;
-            db.execSQL("UPDATE " + STATS_TABLE
-                            + " SET hits=hits+?, misses=misses+?, "
-                            + "last_hit_at=MAX(last_hit_at, ?) WHERE id=1",
-                    new Object[]{hits, misses, lastHitAt});
-            pendingHits = 0L;
-            pendingMisses = 0L;
-            pendingLastHitAt = 0L;
-            publishStatistics(db);
-        } catch (Throwable failure) {
-            ProjectLog.warnOnce("cache.stats.flush.failed",
-                    "local translation cache statistics flush failed errorClass="
-                            + failure.getClass().getSimpleName());
-        } finally {
-            statisticsFlushScheduled = false;
+    private void flushStatistics() {
+        CacheStatistics snapshot = null;
+        synchronized (this) {
+            try {
+                if (pendingHits == 0L && pendingMisses == 0L) return;
+                SQLiteDatabase db = database();
+                if (db == null) return;
+                long hits = pendingHits;
+                long misses = pendingMisses;
+                long lastHitAt = pendingLastHitAt;
+                db.execSQL("UPDATE " + STATS_TABLE
+                                + " SET hits=hits+?, misses=misses+?, "
+                                + "last_hit_at=MAX(last_hit_at, ?) WHERE id=1",
+                        new Object[]{hits, misses, lastHitAt});
+                pendingHits = 0L;
+                pendingMisses = 0L;
+                pendingLastHitAt = 0L;
+                snapshot = readStatistics(db);
+            } catch (Throwable failure) {
+                ProjectLog.warnOnce("cache.stats.flush.failed",
+                        "local translation cache statistics flush failed errorClass="
+                                + failure.getClass().getSimpleName());
+            } finally {
+                statisticsFlushScheduled = false;
+            }
         }
+        // Provider IPC is deliberately outside the cache lock so lookups never wait on Binder.
+        publishStatistics(snapshot);
     }
 
     /** Persistent totals plus the current not-yet-flushed batch. Returns null on storage errors. */
@@ -354,10 +359,12 @@ public final class TranslationCache {
         if (listener == null) return;
         try {
             statisticsScheduler.execute(() -> {
+                CacheStatistics snapshot;
                 synchronized (TranslationCache.this) {
                     SQLiteDatabase db = database();
-                    if (db != null) publishStatistics(db);
+                    snapshot = db == null ? null : readStatistics(db);
                 }
+                publishStatistics(snapshot);
             });
         } catch (RejectedExecutionException rejected) {
             ProjectLog.warnOnce("cache.stats.publish.schedule_failed",
@@ -365,11 +372,9 @@ public final class TranslationCache {
         }
     }
 
-    private void publishStatistics(SQLiteDatabase db) {
+    private void publishStatistics(@Nullable CacheStatistics statistics) {
         java.util.function.Consumer<CacheStatistics> listener = statisticsListener;
-        if (listener == null) return;
-        CacheStatistics statistics = readStatistics(db);
-        if (statistics == null) return;
+        if (listener == null || statistics == null) return;
         try {
             listener.accept(statistics);
         } catch (Throwable failure) {
@@ -415,10 +420,12 @@ public final class TranslationCache {
             pendingLastHitAt = 0L;
             try {
                 statisticsScheduler.execute(() -> {
+                    CacheStatistics snapshot;
                     synchronized (TranslationCache.this) {
                         SQLiteDatabase current = database();
-                        if (current != null) publishStatistics(current);
+                        snapshot = current == null ? null : readStatistics(current);
                     }
+                    publishStatistics(snapshot);
                 });
             } catch (RejectedExecutionException rejected) {
                 ProjectLog.warnOnce("cache.stats.reset.publish_failed",
